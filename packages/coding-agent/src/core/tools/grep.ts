@@ -1,9 +1,10 @@
-import { stat as fsStat } from "node:fs/promises";
+import { realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { spawn } from "child_process";
 import path from "path";
 import { type Static, Type } from "typebox";
 import { ensureTool } from "../../utils/tools-manager.ts";
+import { CONTEXT_REFERENCES_ENABLED, type ReadOnlySnapshot } from "../context-references.ts";
 import type { ExtensionContext, ToolDefinition } from "../extensions/types.ts";
 import { resolveToCwd } from "./path-utils.ts";
 import { grepRenderers } from "./renderers/grep.ts";
@@ -18,6 +19,11 @@ import {
 } from "./truncate.ts";
 
 const grepSchema = Type.Object({
+	force: Type.Optional(
+		Type.Boolean({
+			description: "Resend full text instead of a reference to an identical result already in this request",
+		}),
+	),
 	pattern: Type.String({ description: "Search pattern (regex or literal string)" }),
 	path: Type.Optional(Type.String({ description: "Directory or file to search (default: current directory)" })),
 	glob: Type.Optional(
@@ -35,6 +41,8 @@ const grepSchema = Type.Object({
 	),
 	limit: Type.Optional(Type.Number({ description: "Maximum number of matches to return (default: 100)" })),
 });
+// Keep the optional input type stable while preserving the disabled wire schema.
+if (!CONTEXT_REFERENCES_ENABLED) Reflect.deleteProperty(grepSchema.properties, "force");
 
 export const grepToolSystemPromptContribution = {
 	snippet: "Search file contents for patterns (respects .gitignore)",
@@ -45,6 +53,7 @@ export type GrepToolInput = Static<typeof grepSchema>;
 const DEFAULT_LIMIT = 100;
 
 export interface GrepToolDetails {
+	piReadOnlySnapshot?: ReadOnlySnapshot;
 	truncation?: TruncationResult;
 	matchLimitReached?: number;
 	linesTruncated?: boolean;
@@ -144,6 +153,16 @@ export function createGrepToolDefinition(
 							return;
 						}
 
+						// Canonical identity is best-effort metadata only: never suppress a search
+						// or change its result/error if a concurrent rename prevents realpath.
+						let snapshotIdentity: string | undefined;
+						if (CONTEXT_REFERENCES_ENABLED && !customOps) {
+							try {
+								snapshotIdentity = await fsRealpath(searchPath);
+							} catch {
+								/* full-result fallback */
+							}
+						}
 						// Clamp so String() never yields exponent notation, which rg rejects.
 						const contextValue =
 							context && context > 0 ? Math.min(Math.floor(context), Number.MAX_SAFE_INTEGER) : 0;
@@ -200,6 +219,8 @@ export function createGrepToolDefinition(
 							stopChild();
 						};
 						signal?.addEventListener("abort", onAbort, { once: true });
+						// The signal may have aborted during the awaits above, before the listener existed.
+						if (signal?.aborted) onAbort();
 						child.stderr?.on("data", (chunk) => {
 							stderr += chunk.toString();
 						});
@@ -296,6 +317,15 @@ export function createGrepToolDefinition(
 							truncation.totalBytes = outputBytes - 1;
 							let output = truncation.content;
 							const details: GrepToolDetails = {};
+							if (snapshotIdentity) {
+								details.piReadOnlySnapshot = {
+									version: 2,
+									tool: "grep",
+									identity: snapshotIdentity,
+									scope: "tool-result",
+									partial: matchLimitReached || linesTruncated || truncation.truncated,
+								};
+							}
 							// Build actionable notices for truncation and match limits.
 							const notices: string[] = [];
 							if (matchLimitReached) {

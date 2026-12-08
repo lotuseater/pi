@@ -10,6 +10,7 @@ export {
 	getExamplesPath,
 	getPackageDir,
 	getReadmePath,
+	RUNTIME_IDENTITY,
 	VERSION,
 } from "./config.ts";
 export {

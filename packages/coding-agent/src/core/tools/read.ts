@@ -5,6 +5,7 @@ import { type Static, Type } from "typebox";
 import { TextDecoder } from "util";
 import { processImage } from "../../utils/image-process.ts";
 import { detectSupportedImageMimeTypeFromFile } from "../../utils/mime.ts";
+import { CONTEXT_REFERENCES_ENABLED, type ReadOnlySnapshot } from "../context-references.ts";
 import type { ExtensionContext, ToolDefinition } from "../extensions/types.ts";
 import { resolveReadPathAsync } from "./path-utils.ts";
 import { readRenderers } from "./renderers/read.ts";
@@ -12,10 +13,17 @@ import { type TypeBoxAgentTool, wrapToolDefinition } from "./tool-definition-wra
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, type TruncationResult, truncateHead } from "./truncate.ts";
 
 const readSchema = Type.Object({
+	force: Type.Optional(
+		Type.Boolean({
+			description: "Resend full text instead of a context reference or changed-file delta in this request",
+		}),
+	),
 	path: Type.String({ description: "Path to the file to read (relative or absolute)" }),
 	offset: Type.Optional(Type.Number({ description: "Line number to start reading from (1-indexed)" })),
 	limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read" })),
 });
+// Keep the optional input type stable while preserving the disabled wire schema.
+if (!CONTEXT_REFERENCES_ENABLED) Reflect.deleteProperty(readSchema.properties, "force");
 
 export const readToolSystemPromptContribution = {
 	snippet: "Read file contents",
@@ -38,6 +46,7 @@ const readOutputSchema = Type.Union([
 export type ReadToolOutput = Static<typeof readOutputSchema>;
 
 export interface ReadToolDetails {
+	piReadOnlySnapshot?: ReadOnlySnapshot;
 	truncation?: TruncationResult;
 	/**
 	 * Id of the model that was selected when the image was read, if it has no image input. Shown to the user only:
@@ -343,6 +352,20 @@ export function createReadToolDefinition(
 								content = [{ type: "text", text: outputText }];
 							}
 
+							if (
+								CONTEXT_REFERENCES_ENABLED &&
+								!options?.operations &&
+								!mimeType &&
+								!details?.truncation?.truncated &&
+								content.length === 1 &&
+								content[0].type === "text" &&
+								!content[0].text.includes("\0")
+							) {
+								details = {
+									...details,
+									piReadOnlySnapshot: { version: 1, tool: "read", identity: absolutePath },
+								};
+							}
 							if (aborted) return;
 							signal?.removeEventListener("abort", onAbort);
 							resolve({ content, details });
