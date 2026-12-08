@@ -1,7 +1,7 @@
 # Local coordination without extra model turns
 
 `local/pi-task` is the existing Python controller with `wait-many` added. Its
-companion extension remains `local/pi-task-extension.ts`. Install the controller
+companion extension is Tools' `pi-task-extension.ts` (the fork's copy was removed on 27 Nov 2026). Install the controller
 alongside the deployed extension, preserving its executable mode. Existing
 sessions require no reload; each CLI invocation loads the installed controller.
 

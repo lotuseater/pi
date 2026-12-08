@@ -67,10 +67,14 @@ footer adds `deltas on` only when both launch options are enabled.
 
 ## Local control integration
 
-`local/pi-task-extension.ts` is the separately maintained control extension. With
-its normal `PI_TASK_DIR` state it records loaded SDK version/source, PID, Linux
+The control extension is Tools' `pi-task-extension.ts`, maintained there only. With
+its normal `PI_TASK_DIR` state it records the loaded build's version/source (the
+package.json of the running CLI, the file `RUNTIME_IDENTITY` reads), PID, Linux
 start ticks, boot ID and conversation ID in an existing atomic snapshot. Without
 that environment it is inactive. No new heartbeat/provider polling is added.
+Releases no longer carry a copy of it: until 27 Nov 2026 the fork shipped
+`local/pi-task-extension.ts` in each release, pi-task preferred that copy, and it
+fell behind Tools (no project profile, no pimsg mail runs).
 
 `local/pi-task-runtime.patch` is the exact reviewed delta for a separate wrapper
 whose base SHA256 is `aeafabf16c8cdfa75a82dd0f0cf1176f280bcc519f6305e54a2634213fb5e3b2`.
