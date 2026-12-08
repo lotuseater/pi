@@ -1146,6 +1146,8 @@ describe("vault across processes", () => {
 		// Every record on disk is readable and SHA256-verified by a fresh vault over the same store.
 		const reader = openToolVault({ config: configAt(dir), identity: () => "id:shared" });
 		for (const id of ids) expect(reader.lookup(id).ok).toBe(true);
+		// Losing claimants remove their staging directories.
+		expect(readdirSync(join(dir, "stores")).filter((name) => name.startsWith(".claim-"))).toEqual([]);
 	}, 60_000);
 
 	it("binds the quotas a store was created with, and refuses a store whose quota file is unreadable", () => {

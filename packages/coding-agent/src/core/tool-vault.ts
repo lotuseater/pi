@@ -17,12 +17,14 @@ import {
 	fsyncSync,
 	lstatSync,
 	mkdirSync,
+	mkdtempSync,
 	openSync,
 	readdirSync,
 	readFileSync,
 	readSync,
 	renameSync,
 	rmdirSync,
+	rmSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -387,7 +389,8 @@ export function openToolVault(options: {
 				rootFault = `${config.dir} is not a real directory`;
 				return false;
 			}
-			if (!existsSync(storesDir)) mkdirSync(storesDir, { mode: 0o700 });
+			// recursive: another process may create it between the check above and here.
+			mkdirSync(storesDir, { mode: 0o700, recursive: true });
 			if (!isRealDirectory(storesDir)) rootFault = `${storesDir} is not a real directory`;
 			return !rootFault;
 		} catch (error) {
@@ -405,17 +408,8 @@ export function openToolVault(options: {
 		const dir = join(storesDir, key);
 		let fresh = false;
 		if (!existsSync(dir)) {
-			// mkdir is the atomic claim: exactly one process wins it, and the winner binds the quotas.
-			try {
-				mkdirSync(dir, { mode: 0o700 });
-				fresh = true;
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-					rootFault = `cannot create ${dir}: ${(error as Error).message}`;
-					return undefined;
-				}
-			}
-			if (fresh && !writeStoreQuota(dir)) return undefined;
+			fresh = claimStore(dir);
+			if (rootFault) return undefined;
 			// Counting after claiming bounds store admission across processes: a creator that
 			// sees more stores than allowed removes its own empty store and keeps the full text instead.
 			if (fresh && !admitOwnStore(dir)) return undefined;
@@ -481,6 +475,35 @@ export function openToolVault(options: {
 		}
 		handle.bytes = bytes;
 		handle.scannedBytes = bytes;
+	}
+
+	/**
+	 * Publish a new store directory with its quota file already inside. A directory claimed first and
+	 * filled after lets a concurrent writer see a store without quotas, refuse it, and archive nothing
+	 * for the rest of its session. The rename is the atomic claim: it fails when another process
+	 * published first, and that process's store is then used. True when this process published it.
+	 */
+	function claimStore(dir: string): boolean {
+		let staging: string;
+		try {
+			staging = mkdtempSync(join(storesDir, ".claim-"));
+		} catch (error) {
+			rootFault = `cannot create a store in ${storesDir}: ${(error as Error).message}`;
+			return false;
+		}
+		if (!writeStoreQuota(staging)) {
+			rmSync(staging, { recursive: true, force: true });
+			return false;
+		}
+		try {
+			renameSync(staging, dir);
+			return true;
+		} catch (error) {
+			rmSync(staging, { recursive: true, force: true });
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "ENOTEMPTY" && code !== "EEXIST") rootFault = `cannot create ${dir}: ${(error as Error).message}`;
+			return false;
+		}
 	}
 
 	/** Admission control for the global root, run right after this process claimed a store directory. */
